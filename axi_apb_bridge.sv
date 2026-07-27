@@ -131,15 +131,19 @@ module axi_apb_bridge #(
         end
     end
 
-    // =========================================================================
+// =========================================================================
     // 4. Address Decoder & APB Target Select
     // =========================================================================
+    // Extract upper address bits using a wire/assign to make Icarus Verilog happy
+    logic [19:0] addr_page;
+    assign addr_page = latched_addr[31:12];
+
     always_comb begin
         m_apb_psel = '0;
         addr_err   = 1'b0;
 
         if (state == ST_SETUP || state == ST_ACCESS) begin
-            case (latched_addr[31:12])
+            case (addr_page)
                 20'h4000_0: m_apb_psel[0] = 1'b1; // Slave 0 Map: 0x4000_0000 - 0x4000_0FFF
                 20'h4001_0: m_apb_psel[1] = 1'b1; // Slave 1 Map: 0x4001_0000 - 0x4001_0FFF
                 default:    addr_err      = 1'b1; // Address out of memory map range
