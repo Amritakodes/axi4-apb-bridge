@@ -1,0 +1,4 @@
+# Ignore simulation output files
+*.out
+*.vcd
+*.log
