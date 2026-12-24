@@ -213,9 +213,17 @@ end
     // 5. AXI Control Handshake Output Logic
     // =========================================================================
     // Independent AXI write-channel handshakes
-assign s_axi_awready = (state == ST_IDLE) && !aw_pending;
-assign s_axi_wready  = (state == ST_IDLE) && !w_pending;
+    assign s_axi_awready =
+    (state == ST_IDLE) &&
+    !aw_pending &&
+    !s_axi_bvalid &&
+    !s_axi_rvalid;
 
+assign s_axi_wready =
+    (state == ST_IDLE) &&
+    !w_pending &&
+    !s_axi_bvalid &&
+    !s_axi_rvalid;
 assign aw_fire = s_axi_awvalid && s_axi_awready;
 assign w_fire  = s_axi_wvalid  && s_axi_wready;
 
@@ -230,8 +238,9 @@ assign write_start =
     !aw_pending &&
     !w_pending &&
     !s_axi_awvalid &&
-    s_axi_arvalid;
-
+    !s_axi_wvalid &&
+    !s_axi_bvalid &&
+    !s_axi_rvalid;
     // AXI Write Response Channel
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
