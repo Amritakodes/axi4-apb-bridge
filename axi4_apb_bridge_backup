@@ -45,6 +45,7 @@ module axi_apb_bridge #(
     output logic                    m_apb_penable,
     output logic                    m_apb_pwrite,
     output logic [DATA_WIDTH-1:0]   m_apb_pwdata,
+    output logic [(DATA_WIDTH/8)-1:0] m_apb_pstrb,
     output logic [NUM_SLAVES-1:0]   m_apb_psel,
     input  logic [DATA_WIDTH-1:0]   m_apb_prdata,
     input  logic                    m_apb_pready,
@@ -65,6 +66,7 @@ module axi_apb_bridge #(
    // Internal Registers
 logic [ADDR_WIDTH-1:0] latched_addr;
 logic [DATA_WIDTH-1:0] latched_wdata;
+logic [(DATA_WIDTH/8)-1:0] latched_wstrb;
 logic                  latched_write;
 logic                  addr_err;
 
@@ -171,15 +173,15 @@ always_ff @(posedge clk or negedge rst_n) begin
         latched_addr  <= '0;
         latched_wdata <= '0;
         latched_write <= 1'b0;
+        latched_wstrb <= '0;
     end
     else if (state == ST_IDLE) begin
-
-        if (write_start) begin
-            latched_addr <= aw_pending ? awaddr_hold : s_axi_awaddr;
-            latched_wdata <= w_pending ? wdata_hold : s_axi_wdata;
-            latched_write <= 1'b1;
-        end
-
+    if (write_start) begin
+    latched_addr  <= aw_pending ? awaddr_hold : s_axi_awaddr;
+    latched_wdata <= w_pending ? wdata_hold : s_axi_wdata;
+    latched_wstrb <= w_pending ? wstrb_hold : s_axi_wstrb;
+    latched_write <= 1'b1;
+end
         else if (s_axi_arvalid && s_axi_arready) begin
             latched_addr  <= s_axi_araddr;
             latched_write <= 1'b0;
@@ -189,29 +191,66 @@ end
 // =========================================================================
     // 4. Address Decoder & APB Target Select
     // =========================================================================
-    // Extract upper address bits using a wire/assign to make Icarus Verilog happy
-    logic [19:0] addr_page;
-    assign addr_page = latched_addr[31:12];
+    // Parameter-safe address decoding
+logic [19:0] addr_page;
+logic        addr_upper_nonzero;
 
-    always_comb begin
-        m_apb_psel = '0;
-        addr_err   = 1'b0;
+generate
+    if (ADDR_WIDTH >= 32) begin : GEN_ADDR_WIDTH_VALID
 
-        if (state == ST_SETUP || state == ST_ACCESS) begin
+        assign addr_page = latched_addr[31:12];
+
+        if (ADDR_WIDTH > 32) begin : GEN_EXTRA_ADDR_BITS
+            assign addr_upper_nonzero =
+                |latched_addr[ADDR_WIDTH-1:32];
+        end
+        else begin : GEN_NO_EXTRA_ADDR_BITS
+            assign addr_upper_nonzero = 1'b0;
+        end
+
+    end
+    else begin : GEN_ADDR_WIDTH_SMALL
+
+        assign addr_page = '0;
+        assign addr_upper_nonzero = 1'b1;
+
+    end
+endgenerate
+
+   always_comb begin
+    m_apb_psel = '0;
+    addr_err   = 1'b0;
+
+    if (state == ST_SETUP || state == ST_ACCESS) begin
+
+        if (addr_upper_nonzero) begin
+            addr_err = 1'b1;
+        end
+        else begin
             case (addr_page)
-                20'h4000_0: m_apb_psel[0] = 1'b1; // Slave 0 Map: 0x4000_0000 - 0x4000_0FFF
-                20'h4001_0: m_apb_psel[1] = 1'b1; // Slave 1 Map: 0x4001_0000 - 0x4001_0FFF
-                default:    addr_err      = 1'b1; // Address out of memory map range
+
+                20'h4000_0:
+                    m_apb_psel[0] = 1'b1;
+
+                20'h4001_0:
+                    m_apb_psel[1] = 1'b1;
+
+                default:
+                    addr_err = 1'b1;
+
             endcase
         end
     end
+end
 
     // Drive APB Output Bus
     assign m_apb_paddr   = latched_addr;
     assign m_apb_pwdata  = latched_wdata;
     assign m_apb_pwrite  = latched_write;
     assign m_apb_penable = (state == ST_ACCESS);
-
+    assign m_apb_pstrb =
+    ((state == ST_SETUP || state == ST_ACCESS) && latched_write)
+    ? latched_wstrb : '0;
     // =========================================================================
     // 5. AXI Control Handshake Output Logic
     // =========================================================================
